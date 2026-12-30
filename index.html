@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reflections — Lyric Heart</title>
+  <style>
+    :root {
+      --bg: #050307;
+      --text: #fff5fa;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: radial-gradient(circle at 50% 46%, #180915 0%, #07040a 62%, #040206 100%);
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: pointer;
+    }
+    #top-dedication {
+      position: fixed;
+      top: 18px;
+      right: 22px;
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+      font-family: ui-serif, Georgia, serif;
+      font-size: clamp(13px, 1.55vw, 21px);
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      line-height: 1.15;
+      color: #fff6fb;
+      text-shadow:
+        0 0 10px rgba(255, 198, 232, 0.95),
+        0 0 24px rgba(255, 105, 178, 0.85),
+        0 0 46px rgba(255, 72, 156, 0.55);
+      pointer-events: none;
+      z-index: 12;
+      animation: dedicationGlow 3.6s ease-in-out infinite alternate;
+    }
+    #top-dedication .line-top {
+      white-space: nowrap;
+    }
+    #top-dedication .name-stretch {
+      display: inline-block;
+      transform-origin: left top;
+      white-space: nowrap;
+      font-size: 1.18em;
+      letter-spacing: 0;
+      margin-top: 2px;
+    }
+    @keyframes dedicationGlow {
+      0% {
+        opacity: 0.88;
+        text-shadow:
+          0 0 9px rgba(255, 198, 232, 0.85),
+          0 0 20px rgba(255, 105, 178, 0.72),
+          0 0 38px rgba(255, 72, 156, 0.42);
+      }
+      100% {
+        opacity: 1;
+        text-shadow:
+          0 0 13px rgba(255, 214, 238, 1),
+          0 0 30px rgba(255, 125, 190, 0.95),
+          0 0 58px rgba(255, 84, 166, 0.72);
+      }
+    }
+    #unlock-banner {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 9;
+      opacity: 1;
+      transition: opacity 0.35s ease;
+    }
+    #unlock-banner.hidden { opacity: 0; }
+    #unlock-banner .pill {
+      background: rgba(22, 12, 24, 0.88);
+      border: 1px solid rgba(255, 168, 214, 0.5);
+      color: var(--text);
+      padding: 10px 20px;
+      border-radius: 999px;
+      font-size: 13px;
+      letter-spacing: 0.03em;
+      box-shadow: 0 0 36px rgba(255, 120, 185, 0.28);
+      backdrop-filter: blur(12px);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="top-dedication">
+      <span class="line-top">I LOVE YOU LIKE THIS SONG,</span>
+      <span class="name-stretch">PRISHEEKA</span>
+    </div>
+    <div id="unlock-banner">
+      <div class="pill">Click anywhere to unlock sound</div>
+    </div>
+  </div>
+
+  <audio id="audio" preload="auto" playsinline></audio>
+
+  <script>
+    const START_TIME = 41.0;
+    const END_TIME = 70.0;
+    const END_FADE_SEC = 4.5;
+    const AUDIO_OFFSET = 0.0;
+    const TARGET_VOLUME = 0.9;
+    const FADE_IN_SEC = 2.2;
+
+    const LYRIC_CUES = [
+      { t: 41.0, text: "We were too close to the stars" },
+      { t: 45.5, text: "I never knew somebody like you, somebody" },
+      { t: 50.8, text: "Falling just as hard" },
+      { t: 54.5, text: "I'd rather lose somebody than use somebody" },
+      { t: 59.8, text: "Maybe it's a blessing in disguise (I see myself in you)" },
+      { t: 65.5, text: "I see my reflection in your eyes" }
+    ];
+
+    const FULL_STREAM = LYRIC_CUES.map(c => c.text.trim()).join("  •  ") + "  •  ";
+    const STREAM_LEN = FULL_STREAM.length;
+    const AUDIO_URL = "reflections.mp3";
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    const audio = document.getElementById("audio");
+    const unlockBanner = document.getElementById("unlock-banner");
+
+    const dedicationEl = document.getElementById("top-dedication");
+    const dedicationTopEl = dedicationEl?.querySelector(".line-top");
+    const dedicationNameEl = dedicationEl?.querySelector(".name-stretch");
+
+    audio.src = encodeURI(AUDIO_URL);
+    audio.muted = false;
+    audio.volume = TARGET_VOLUME;
+
+    let w = 0, h = 0, dpr = 1, minDim = 800;
+    let rings = [];
+    let glyphAtlas = { pink: [], light: [], logicalSize: 28, spritePx: 56 };
+    let auraSprite = null;
+    let vignetteSprite = null;
+    let stars = [];
+    let motes = [];
+    let ripples = [];
+
+    let cueSprite = null;
+    let prevCueSprite = null;
+    let cueFade = 1;
+    let lastCueText = "";
+    let lastCueSize = 0;
+
+    let initialSeekDone = false;
+    let audioUnlocked = false;
+    let userPaused = false;
+    let lastAudioTime = START_TIME;
+    let continuousTime = 0;
+    let endingSilence = false;
+
+    const NAME_STRETCH_Y = 1.28;
+
+    function fitDedicationName() {
+      if (!dedicationTopEl || !dedicationNameEl) return;
+      dedicationNameEl.style.transform = `scale(1, ${NAME_STRETCH_Y})`;
+      const targetWidth = dedicationTopEl.getBoundingClientRect().width;
+      const nameWidth = dedicationNameEl.getBoundingClientRect().width;
+      if (targetWidth > 0 && nameWidth > 0) {
+        const scaleX = targetWidth / nameWidth;
+        dedicationNameEl.style.transform = `scale(${scaleX}, ${NAME_STRETCH_Y})`;
+      }
+    }
+
+    function smoothstep(t) {
+      t = Math.max(0, Math.min(1, t));
+      return t * t * (3 - 2 * t);
+    }
+
+    function computeMasterFade(songTime, duration) {
+      const sinceStart = Math.max(0, songTime - START_TIME);
+      const fadeIn = FADE_IN_SEC > 0 ? smoothstep(sinceStart / FADE_IN_SEC) : 1;
+
+      const fadeOutFromLyricEnd = END_FADE_SEC > 0
+        ? smoothstep((END_TIME - songTime) / END_FADE_SEC)
+        : (songTime < END_TIME ? 1 : 0);
+
+      let fadeOutFromFileEnd = 1;
+      if (Number.isFinite(duration) && duration > 3.5) {
+        fadeOutFromFileEnd = smoothstep((duration - songTime) / 3.5);
+      }
+
+      return Math.max(0, Math.min(1, fadeIn * fadeOutFromLyricEnd * fadeOutFromFileEnd));
+    }
+
+    function heartPoint(t, scale) {
+      const s = Math.sin(t);
+      const x = 16 * s * s * s;
+      const y = -(
+        13 * Math.cos(t) -
+        5 * Math.cos(2 * t) -
+        2 * Math.cos(3 * t) -
+        Math.cos(4 * t)
+      );
+      return { x: x * scale, y: y * scale };
+    }
+
+    function buildAuraSprite() {
+      const size = 640;
+      const off = document.createElement("canvas");
+      off.width = size;
+      off.height = size;
+      const g = off.getContext("2d");
+      const r = size * 0.5;
+      const aura = g.createRadialGradient(r, r * 0.96, r * 0.04, r, r, r);
+      aura.addColorStop(0, "rgba(255, 178, 222, 0.28)");
+      aura.addColorStop(0.28, "rgba(255, 108, 176, 0.19)");
+      aura.addColorStop(0.62, "rgba(132, 34, 98, 0.11)");
+      aura.addColorStop(1, "rgba(5, 3, 7, 0)");
+      g.fillStyle = aura;
+      g.fillRect(0, 0, size, size);
+      auraSprite = off;
+    }
+
+    function buildVignetteSprite() {
+      const size = 512;
+      const off = document.createElement("canvas");
+      off.width = size;
+      off.height = size;
+      const g = off.getContext("2d");
+      const r = size * 0.5;
+      const grad = g.createRadialGradient(r, r, r * 0.42, r, r, r * 1.04);
+      grad.addColorStop(0, "rgba(4, 2, 6, 0)");
+      grad.addColorStop(0.75, "rgba(4, 2, 6, 0.35)");
+      grad.addColorStop(1, "rgba(3, 1, 5, 0.85)");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, size, size);
+      vignetteSprite = off;
+    }
+
+    function buildGlyphAtlas(fontSize) {
+      const atlasDpr = 2;
+      const logicalSize = Math.ceil(fontSize * 2.8);
+      const spritePx = logicalSize * atlasDpr;
+      const pink = new Array(STREAM_LEN);
+      const light = new Array(STREAM_LEN);
+      const cache = new Map();
+
+      const makeSprite = (ch, color, glow) => {
+        const key = `${ch}|${color}`;
+        if (cache.has(key)) return cache.get(key);
+        const c = document.createElement("canvas");
+        c.width = spritePx;
+        c.height = spritePx;
+        const g = c.getContext("2d");
+        g.setTransform(atlasDpr, 0, 0, atlasDpr, 0, 0);
+        g.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        g.shadowColor = glow;
+        g.shadowBlur = fontSize * 0.45;
+        g.fillStyle = color;
+        g.fillText(ch, logicalSize * 0.5, logicalSize * 0.52);
+        cache.set(key, c);
+        return c;
+      };
+
+      for (let i = 0; i < STREAM_LEN; i++) {
+        const ch = FULL_STREAM[i];
+        if (ch === " ") {
+          pink[i] = null;
+          light[i] = null;
+        } else {
+          pink[i] = makeSprite(ch, "#ff8bc4", "rgba(255, 105, 178, 0.55)");
+          light[i] = makeSprite(ch, "#fff5fb", "rgba(255, 198, 232, 0.45)");
+        }
+      }
+      glyphAtlas = { pink, light, logicalSize, spritePx };
+    }
+
+    function buildRings() {
+      rings = [];
+      const ringCount = 9;
+      const baseScale = minDim * 0.0225;
+      const atlasFont = Math.max(12, Math.min(15, minDim * 0.0145));
+      buildGlyphAtlas(atlasFont);
+
+      for (let r = 0; r < ringCount; r++) {
+        const frac = r / (ringCount - 1);
+        const scale = baseScale * (0.32 + frac * 0.74);
+        const samples = 260;
+        const raw = new Array(samples + 1);
+        let total = 0;
+
+        for (let i = 0; i <= samples; i++) {
+          raw[i] = heartPoint((i / samples) * Math.PI * 2, scale);
+          if (i > 0) total += Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y);
+        }
+
+        const charStep = atlasFont * 1.04;
+        const count = Math.max(36, Math.floor(total / charStep));
+        const pts = new Array(count);
+
+        let rawIdx = 0;
+        let acc = 0;
+        for (let k = 0; k < count; k++) {
+          const target = (k / count) * total;
+          while (rawIdx < samples - 1) {
+            const seg = Math.hypot(raw[rawIdx + 1].x - raw[rawIdx].x, raw[rawIdx + 1].y - raw[rawIdx].y);
+            if (acc + seg >= target) break;
+            acc += seg;
+            rawIdx++;
+          }
+          const p0 = raw[rawIdx];
+          const p1 = raw[Math.min(samples, rawIdx + 1)];
+          const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+          const skip = p0.y < -minDim * 0.14 && Math.abs(p0.x) < 12 && r < 3;
+
+          pts[k] = {
+            x: p0.x,
+            y: p0.y,
+            cos: Math.cos(angle),
+            sin: Math.sin(angle),
+            isPink: p0.x < 0,
+            skip
+          };
+        }
+
+        rings.push({
+          pts,
+          count,
+          speed: 2.35 + frac * 1.05,
+          charOffset: r * 19,
+          alpha: 0.38 + 0.58 * frac,
+          drawScale: (0.82 + 0.24 * frac) * (atlasFont / 13.5)
+        });
+      }
+    }
+
+    function buildStars() {
+      stars = Array.from({ length: 95 }, (_, i) => ({
+        x: Math.random(),
+        y: Math.random(),
+        r: 0.7 + Math.random() * 1.6,
+        speed: 0.007 + Math.random() * 0.013,
+        twinkle: 0.9 + Math.random() * 2.1,
+        phase: Math.random() * Math.PI * 2,
+        tint: i % 3 === 0 ? "255,185,224" : (i % 3 === 1 ? "255,126,184" : "250,240,248")
+      }));
+
+      motes = Array.from({ length: 24 }, () => ({
+        angle: Math.random() * Math.PI * 2,
+        dist: 0.28 + Math.random() * 0.24,
+        speed: (Math.random() < 0.5 ? -1 : 1) * (0.04 + Math.random() * 0.06),
+        size: 1.5 + Math.random() * 2.6,
+        phase: Math.random() * Math.PI * 2
+      }));
+    }
+
+    function wrapLines(g, text, maxWidth) {
+      const words = text.split(" ");
+      const lines = [];
+      let line = "";
+      for (const word of words) {
+        const test = line ? `${line} ${word}` : word;
+        if (g.measureText(test).width > maxWidth && line) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = test;
+        }
+      }
+      if (line) lines.push(line);
+      return lines;
+    }
+
+    function buildCueSprite(text, fontSize) {
+      const off = document.createElement("canvas");
+      const g = off.getContext("2d");
+      const maxWidth = minDim * 0.72;
+      g.font = `700 ${fontSize}px ui-serif, Georgia, serif`;
+      const lines = wrapLines(g, text, maxWidth);
+      const lineHeight = fontSize * 1.24;
+      const pad = Math.ceil(fontSize * 1.4);
+
+      off.width = Math.ceil(Math.max(...lines.map(l => g.measureText(l).width))) + pad * 2;
+      off.height = Math.ceil(lines.length * lineHeight) + pad * 2;
+
+      g.font = `700 ${fontSize}px ui-serif, Georgia, serif`;
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+
+      const startY = off.height * 0.5 - ((lines.length - 1) * lineHeight) * 0.5;
+      g.shadowColor = "rgba(5, 3, 7, 0.95)";
+      g.shadowBlur = fontSize * 0.45;
+      g.fillStyle = "#fff8fc";
+      lines.forEach((ln, idx) => g.fillText(ln, off.width * 0.5, startY + idx * lineHeight));
+
+      g.shadowColor = "rgba(255, 130, 198, 0.55)";
+      g.shadowBlur = fontSize * 0.7;
+      lines.forEach((ln, idx) => g.fillText(ln, off.width * 0.5, startY + idx * lineHeight));
+      return off;
+    }
+
+    function resize() {
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      w = Math.max(1, canvas.clientWidth);
+      h = Math.max(1, canvas.clientHeight);
+      minDim = Math.min(w, h);
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      buildRings();
+      lastCueText = "";
+      fitDedicationName();
+    }
+    window.addEventListener("resize", resize);
+    buildAuraSprite();
+    buildVignetteSprite();
+    buildStars();
+    resize();
+    document.fonts?.ready?.then(fitDedicationName);
+
+    function seekToStart(force = false) {
+      if (!force && initialSeekDone) return;
+      endingSilence = false;
+      const dur = audio.duration;
+      if (Number.isFinite(dur) && dur > 0) {
+        audio.currentTime = Math.min(START_TIME, Math.max(0, dur - 0.5));
+        lastAudioTime = audio.currentTime;
+        initialSeekDone = true;
+        return;
+      }
+      if (audio.readyState >= 1) {
+        try {
+          audio.currentTime = START_TIME;
+          lastAudioTime = START_TIME;
+          initialSeekDone = true;
+        } catch (_) {}
+      }
+    }
+
+    async function attemptAutoplay() {
+      seekToStart(false);
+      try {
+        audio.muted = false;
+        await audio.play();
+        audioUnlocked = true;
+        unlockBanner.classList.add("hidden");
+        return;
+      } catch (_) {}
+
+      try {
+        audio.muted = true;
+        await audio.play();
+      } catch (_) {}
+    }
+
+    audio.addEventListener("loadedmetadata", () => {
+      seekToStart(false);
+      if (!userPaused) attemptAutoplay();
+    });
+    audio.addEventListener("canplay", () => {
+      if (!initialSeekDone) seekToStart(false);
+    });
+    audio.addEventListener("play", () => {
+      userPaused = false;
+      endingSilence = false;
+      if (!audio.muted) {
+        audioUnlocked = true;
+        unlockBanner.classList.add("hidden");
+      }
+    });
+
+    function getActiveCue(sec) {
+      let current = LYRIC_CUES[0];
+      for (let i = 0; i < LYRIC_CUES.length; i++) {
+        if (sec >= LYRIC_CUES[i].t) current = LYRIC_CUES[i];
+      }
+      return current;
+    }
+
+    function spawnRipple(x, y) {
+      ripples.push({ x, y, r: 10, maxR: minDim * 0.52, alpha: 0.55 });
+      if (ripples.length > 4) ripples.shift();
+    }
+
+    async function handleCanvasClick() {
+      if (!initialSeekDone) seekToStart(false);
+
+      if (audio.paused) {
+        if (lastAudioTime >= END_TIME - 0.25) seekToStart(true);
+        userPaused = false;
+        audio.muted = false;
+        try {
+          await audio.play();
+          audioUnlocked = true;
+          unlockBanner.classList.add("hidden");
+        } catch (_) {}
+        return;
+      }
+
+      if (audio.muted) {
+        audio.muted = false;
+        audioUnlocked = true;
+        unlockBanner.classList.add("hidden");
+        return;
+      }
+
+      userPaused = true;
+      audio.pause();
+    }
+
+    let pointerX = 0.5, pointerY = 0.5, smoothPX = 0.5, smoothPY = 0.5;
+    canvas.addEventListener("pointermove", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      pointerX = (e.clientX - rect.left) / Math.max(1, rect.width);
+      pointerY = (e.clientY - rect.top) / Math.max(1, rect.height);
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      spawnRipple(e.clientX - rect.left, e.clientY - rect.top);
+      pulseKick = Math.min(1, pulseKick + 0.42);
+      handleCanvasClick();
+    });
+
+    let prevPerf = performance.now();
+    let pulseKick = 0;
+
+    function draw(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevPerf) / 1000));
+      prevPerf = now;
+
+      if (!audio.paused && Number.isFinite(audio.currentTime)) {
+        lastAudioTime = audio.currentTime;
+      }
+
+      const songTime = Math.max(0, lastAudioTime + AUDIO_OFFSET);
+      const masterFade = computeMasterFade(songTime, audio.duration);
+
+      if (!audio.paused && !audio.muted) {
+        if (songTime >= END_TIME) {
+          audio.volume = 0;
+          audio.pause();
+          endingSilence = true;
+        } else {
+          audio.volume = Math.max(0, Math.min(TARGET_VOLUME, TARGET_VOLUME * masterFade));
+        }
+      }
+
+      const flowSpeedScale = audio.paused ? (endingSilence ? 0.08 : 0.35) : 1.0;
+      continuousTime += dt * flowSpeedScale;
+
+      const breathDepth = Math.sin(continuousTime * 0.42) * 0.055;
+      pulseKick *= Math.exp(-5.5 * dt);
+
+      smoothPX += (pointerX - smoothPX) * (1 - Math.exp(-6 * dt));
+      smoothPY += (pointerY - smoothPY) * (1 - Math.exp(-6 * dt));
+
+      const cue = getActiveCue(songTime);
+      const cueFontSize = Math.max(18, Math.min(38, minDim * 0.042));
+      if (cue.text !== lastCueText || cueFontSize !== lastCueSize) {
+        if (cue.text !== lastCueText && cueSprite) {
+          prevCueSprite = cueSprite;
+          cueFade = 0;
+        }
+        cueSprite = buildCueSprite(cue.text, cueFontSize);
+        lastCueText = cue.text;
+        lastCueSize = cueFontSize;
+      }
+      cueFade = Math.min(1, cueFade + dt * 1.6);
+      const easedFade = cueFade * cueFade * (3 - 2 * cueFade);
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#050307";
+      ctx.fillRect(0, 0, w, h);
+
+      const sceneAlpha = audioUnlocked ? masterFade : 1;
+      ctx.globalAlpha = sceneAlpha;
+
+      const parallaxX = (smoothPX - 0.5) * 28;
+      const parallaxY = (smoothPY - 0.5) * 22;
+      const cx = w * 0.5 + parallaxX;
+      const cy = h * 0.48 + parallaxY;
+
+      if (auraSprite && sceneAlpha > 0.002) {
+        const auraSize = minDim * (1.35 + breathDepth * 1.8 + pulseKick * 0.14);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = sceneAlpha * (0.85 + breathDepth * 1.6);
+        ctx.drawImage(auraSprite, cx - auraSize * 0.5, cy - auraSize * 0.5, auraSize, auraSize);
+        ctx.restore();
+      }
+
+      for (let i = 0; i < stars.length; i++) {
+        const st = stars[i];
+        st.y -= st.speed * dt * flowSpeedScale;
+        if (st.y < -0.02) { st.y = 1.02; st.x = Math.random(); }
+        const sx = (st.x * w + (smoothPX - 0.5) * (12 + st.r * 9)) % w;
+        const sy = st.y * h;
+        const alpha = 0.2 + 0.65 * (0.5 + 0.5 * Math.sin(continuousTime * st.twinkle + st.phase));
+        ctx.fillStyle = `rgba(${st.tint},${alpha * sceneAlpha})`;
+        ctx.beginPath();
+        ctx.arc(sx < 0 ? sx + w : sx, sy, st.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (let i = 0; i < motes.length; i++) {
+        const m = motes[i];
+        const a = m.angle + continuousTime * m.speed;
+        const rad = minDim * (m.dist + 0.02 * Math.sin(continuousTime * 0.7 + m.phase));
+        const mx = cx + Math.cos(a) * rad * 1.12;
+        const my = cy + Math.sin(a) * rad * 0.94;
+        const alpha = (0.2 + 0.45 * (0.5 + 0.5 * Math.sin(continuousTime * 1.6 + m.phase))) * sceneAlpha;
+        ctx.fillStyle = `rgba(255, 194, 228, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, m.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.lineWidth = 1.5;
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const rp = ripples[i];
+        rp.r += dt * 260;
+        rp.alpha *= Math.exp(-2.4 * dt);
+        if (rp.alpha < 0.02 || rp.r > rp.maxR) { ripples.splice(i, 1); continue; }
+        ctx.strokeStyle = `rgba(255, 162, 214, ${rp.alpha * sceneAlpha})`;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const heartScale = 1 + breathDepth + pulseKick * 0.025;
+      const baseX = cx * dpr;
+      const baseY = cy * dpr;
+      const s = heartScale * dpr;
+      const logicalSize = glyphAtlas.logicalSize;
+      const spritePx = glyphAtlas.spritePx;
+
+      for (let r = 0; r < rings.length; r++) {
+        const ring = rings[r];
+        const pts = ring.pts;
+        const count = ring.count;
+
+        const drift = continuousTime * ring.speed + ring.charOffset;
+        const baseIdx = ((Math.floor(drift) % STREAM_LEN) + STREAM_LEN) % STREAM_LEN;
+        const fracStep = drift - Math.floor(drift);
+        const gs = ring.drawScale * s;
+        const drawSize = logicalSize * gs;
+        const halfDraw = drawSize * 0.5;
+
+        const depthAlpha = Math.max(0.12, Math.min(1, ring.alpha + breathDepth * 1.2));
+        ctx.globalAlpha = sceneAlpha * depthAlpha;
+
+        for (let k = 0; k < count; k++) {
+          const p0 = pts[k];
+          if (p0.skip) continue;
+          const p1 = pts[(k + 1) % count];
+
+          const px = p0.x + (p1.x - p0.x) * fracStep;
+          const py = p0.y + (p1.y - p0.y) * fracStep;
+          const cos = p0.cos + (p1.cos - p0.cos) * fracStep;
+          const sin = p0.sin + (p1.sin - p0.sin) * fracStep;
+
+          const charIdx = (baseIdx + k) % STREAM_LEN;
+          const sprite = p0.isPink ? glyphAtlas.pink[charIdx] : glyphAtlas.light[charIdx];
+          if (!sprite) continue;
+
+          ctx.setTransform(
+            cos,
+            sin,
+            -sin,
+            cos,
+            baseX + px * s,
+            baseY + py * s
+          );
+          ctx.drawImage(sprite, 0, 0, spritePx, spritePx, -halfDraw, -halfDraw, drawSize, drawSize);
+        }
+      }
+
+      const cueScale = (1 + breathDepth * 0.25 + pulseKick * 0.015) * dpr;
+      ctx.setTransform(cueScale, 0, 0, cueScale, baseX, baseY);
+
+      if (prevCueSprite && easedFade < 1) {
+        ctx.globalAlpha = sceneAlpha * (1 - easedFade);
+        ctx.drawImage(prevCueSprite, -prevCueSprite.width * 0.5, -prevCueSprite.height * 0.5 + 6);
+      }
+      if (cueSprite) {
+        ctx.globalAlpha = sceneAlpha * easedFade;
+        ctx.drawImage(cueSprite, -cueSprite.width * 0.5, -cueSprite.height * 0.5 + 6);
+      }
+
+      if (vignetteSprite) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.globalAlpha = 0.9;
+        ctx.drawImage(vignetteSprite, 0, 0, w, h);
+      }
+
+      ctx.globalAlpha = 1;
+      requestAnimationFrame(draw);
+    }
+
+    attemptAutoplay();
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>
